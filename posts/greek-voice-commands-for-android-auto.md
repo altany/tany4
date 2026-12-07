@@ -5,8 +5,8 @@ categories: ["AI", "Mobile", "Side projects"]
 banner: "pesto.svg"
 color: "#1f3f63"
 description: "Google Assistant doesn't speak Greek in the car, so I built an Android Auto app in Kotlin that does: Greek speech, and contacts saved in Greeklish."
-readingTimeMinutes: 6
-updated: "2026-10-11T12:00:00+0000"
+readingTimeMinutes: 7
+updated: "2026-12-07T12:00:00+0000"
 ---
  **TL;DR**: I can't speak Greek to my car. Google Assistant and Gemini don't support it in Android Auto, so I can't say a Greek contact name or an address while driving in Greece. I built a small Android Auto app called Mila - μίλα (mila) means "speak" - that listens in Greek and either starts navigation or places a call.
 
@@ -33,6 +33,14 @@ The car app library has `CarAudioRecord`, which reads from the car's own microph
 The other option is Android's built-in `SpeechRecognizer` running on the phone, which does full Greek recognition through Google's speech service. That's what the reference app uses and what I went with.
 
 **Greek only works with a data connection.** Google ships offline speech models for a long list of languages and Greek isn't one of them - my phone's list of available packs has no Greek entry at all, so the recognizer logs a failure and falls back to the network. There's no setting to change this, and it applies to any app using Android's recognizer. It's fine for me, since Maps needs data anyway.
+
+Going with `SpeechRecognizer` meant the app listened through the phone's microphone, and my phone is usually in my bag. Later I found the two can work together. Since Android 13 you can hand the recognizer a stream of audio to read, with `EXTRA_AUDIO_SOURCE`, instead of letting it open the phone's microphone. The format it expects by default is exactly what `CarAudioRecord` produces, so the car's microphone can go straight in.
+
+But a recognizer is free to ignore that stream and quietly use the phone's microphone instead, and I couldn't find anything saying what Google's online recognizer does. Greek has no offline model, so the online one is the only one that matters. So before building anything I added a test button to the phone screen. It turned a Greek sentence into speech, saved it to a file without playing it, and passed that file in while I stayed quiet. Most of the sentence came back on screen, and in a silent room it could only have come from the stream.
+
+The test still said it had failed, because it only checked the final result, and that came back empty. The words were all in the partial results that arrive while it's listening. So the app now uses the last partial result whenever the final one is empty.
+
+In my car, Android Auto now shows its microphone icon when Pesto is listening, which means it's using the car's microphone. If the phone or the car can't do this, the app goes back to the phone's microphone.
 
 ## Matching Greek names against Greeklish contacts
 
