@@ -6,7 +6,7 @@ banner: "pesto.svg"
 color: "#1f3f63"
 description: "Google Assistant doesn't speak Greek in the car, so I built an Android Auto app in Kotlin that does: Greek speech, and contacts saved in Greeklish."
 readingTimeMinutes: 7
-updated: "2026-12-07T12:00:00+0000"
+updated: "2026-12-28T12:00:00+0000"
 ---
  **TL;DR**: I can't speak Greek to my car. Google Assistant and Gemini don't support it in Android Auto, so I can't say a Greek contact name or an address while driving in Greece. I built a small Android Auto app called Mila - μίλα (mila) means "speak" - that listens in Greek and either starts navigation or places a call.
 
