@@ -115,6 +115,14 @@ describe('buildReport', () => {
     expect(text).toContain('median of 30 measured page loads, too few to compare with the week before.')
   })
 
+  it('says there is no Cloudflare week to compare when none was saved', () => {
+    const { text } = buildReport({ label: 'x', vercel, cloudflare: { current: cloudflare.current, previous: null } })
+    expect(text).toContain('Cloudflare counted 30 visits (no earlier week to compare)')
+    expect(text).toContain('median of 400 measured page loads.')
+    expect(text).not.toContain('too few to compare')
+    expect(text).toContain('Page load time: 1,200 ms\n')
+  })
+
   it('lists the chat questions asked that week', () => {
     const questions = [
       { at: '2026-09-15T09:00:00.000Z', question: 'What does she do at Olio?', refused: false },

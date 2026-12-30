@@ -1,3 +1,7 @@
+/**
+ * @jest-environment node
+ */
+// The node environment has Response and web streams, which reading a Blob file needs
 import nodemailer from 'nodemailer'
 import { getVercelWeek } from '../../../lib/analyticsDigest/vercel'
 import { getCloudflareWeek } from '../../../lib/analyticsDigest/cloudflare'
@@ -7,6 +11,16 @@ import handler from '../../../pages/api/cron/weekly-analytics'
 import previewHandler from '../../../pages/api/cron/weekly-analytics-preview'
 
 jest.mock('nodemailer')
+
+// An in-memory private Blob store
+const mockBlobFiles = new Map()
+jest.mock('@vercel/blob', () => ({
+  get: async (path) => (mockBlobFiles.has(path) ? { stream: new Response(mockBlobFiles.get(path)).body } : null),
+  put: async (path, body) => {
+    mockBlobFiles.set(path, body)
+    return { pathname: path }
+  },
+}))
 
 // Captures messages instead of connecting to an SMTP server
 const mockMailer = () => {
@@ -43,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   process.env = originalEnv
   delete global.fetch
+  mockBlobFiles.clear()
 })
 
 // Serves Vercel Web Analytics responses shaped like the real API
@@ -122,29 +137,42 @@ describe('getVercelWeek', () => {
   })
 })
 
-describe('getCloudflareWeek', () => {
-  it('queries this week and the one before for the site', async () => {
-    const bodies = []
-    global.fetch = async (input, init) => {
-      bodies.push(JSON.parse(init.body).query)
-      return json({
-        data: {
-          viewer: {
-            accounts: [
-              {
-                pageloads: [{ count: 80, sum: { visits: 30 }, avg: { sampleInterval: 1 } }],
-                performance: [{ count: 70, quantiles: { pageLoadTimeP50: 1234567 } }],
-              },
-            ],
+// Serves one week of Cloudflare Web Analytics, shaped like the real GraphQL API
+const cloudflareFetch = (bodies = []) => async (input, init) => {
+  bodies.push(JSON.parse(init.body).query)
+  return json({
+    data: {
+      viewer: {
+        accounts: [
+          {
+            pageloads: [{ count: 80, sum: { visits: 30 }, avg: { sampleInterval: 1 } }],
+            performance: [{ count: 70, quantiles: { pageLoadTimeP50: 1234567 } }],
           },
-        },
-      })
-    }
+        ],
+      },
+    },
+  })
+}
+
+describe('getCloudflareWeek', () => {
+  it('queries this week for the site and reads the week before from what last week saved', async () => {
+    const saved = { pageviews: 60, visits: 20, sampleInterval: 10, loadTimeMs: 1500, loadTimeSamples: 40 }
+    mockBlobFiles.set('analytics/cloudflare/2026-09-14.json', JSON.stringify(saved))
+    const bodies = []
+    global.fetch = cloudflareFetch(bodies)
     const result = await getCloudflareWeek(week)
-    expect(bodies).toHaveLength(2)
+    // Cloudflare returns nothing for the week before by now, so it isn't asked
+    expect(bodies).toHaveLength(1)
     expect(bodies[0]).toContain('requestHost_in: ["tany4.com","www.tany4.com"]')
     expect(bodies[0]).toContain(`datetime_geq: "${week.since}"`)
     expect(result.current).toEqual({ pageviews: 80, visits: 30, sampleInterval: 1, loadTimeMs: 1235, loadTimeSamples: 70 })
+    expect(result.previous).toEqual(saved)
+  })
+
+  it('has no week before when nothing was saved for it', async () => {
+    global.fetch = cloudflareFetch()
+    const result = await getCloudflareWeek(week)
+    expect(result.previous).toBeNull()
   })
 
   it('has no load time for a week without performance data', async () => {
@@ -229,6 +257,35 @@ describe('weekly-analytics endpoint', () => {
     // The Vercel half still renders. Don't assert on the "started on 15 Sept 2026"
     // note: it only shows for weeks that began before tracking did.
     expect(sent[0].message.text).toContain('Visitors:')
+  })
+
+  // Vercel and Cloudflare in one fetch, told apart by host
+  const bothSources = async (input, init) =>
+    String(input).includes('cloudflare.com') ? cloudflareFetch()(input, init) : vercelFetch([])(input)
+
+  it("saves the week's Cloudflare numbers for next Monday's email", async () => {
+    global.fetch = bothSources
+    mockMailer()
+    const res = response()
+    await handler({ headers: { authorization: 'Bearer cron-test' }, query: {} }, res)
+
+    expect(res.statusCode).toBe(200)
+    const files = [...mockBlobFiles.entries()].filter(([path]) => path.startsWith('analytics/cloudflare/'))
+    expect(files).toHaveLength(1)
+    // Named after the Monday the week starts on
+    expect(files[0][0]).toMatch(/^analytics\/cloudflare\/\d{4}-\d{2}-\d{2}\.json$/)
+    expect(new Date(`${files[0][0].slice(-15, -5)}T00:00:00Z`).getUTCDay()).toBe(1)
+    expect(JSON.parse(files[0][1])).toEqual({ pageviews: 80, visits: 30, sampleInterval: 1, loadTimeMs: 1235, loadTimeSamples: 70 })
+  })
+
+  it("doesn't save the numbers of a mid-week test email", async () => {
+    global.fetch = bothSources
+    mockMailer()
+    const res = response()
+    await handler({ headers: { authorization: 'Bearer cron-test' }, query: { range: 'last-7-days' } }, res)
+
+    expect(res.statusCode).toBe(200)
+    expect([...mockBlobFiles.keys()].filter((path) => path.startsWith('analytics/cloudflare/'))).toEqual([])
   })
 
   it('previews the email in the logs without sending it', async () => {
