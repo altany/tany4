@@ -1,5 +1,6 @@
 import { previousWeek, last7Days } from "../../../lib/analyticsDigest/period";
 import { isCronRequest, collectReport } from "../../../lib/analyticsDigest/run";
+import { saveWeek } from "../../../lib/analyticsDigest/cloudflareHistory";
 import { sendReport } from "../../../lib/analyticsDigest/email";
 
 // Emails last week's analytics. Vercel Cron calls this every Monday with
@@ -10,8 +11,16 @@ export default async function handler(req, res) {
     return;
   }
 
-  const range = req.query.range === "last-7-days" ? last7Days() : previousWeek();
-  const { report, problems } = await collectReport(range);
+  const testEmail = req.query.range === "last-7-days";
+  const range = testEmail ? last7Days() : previousWeek();
+  const { report, problems, cloudflare } = await collectReport(range);
+
+  // Next Monday's email compares with these, because Cloudflare won't have them by then
+  if (!testEmail && cloudflare) {
+    await saveWeek(range.since, cloudflare.current).catch((e) =>
+      console.error("[weekly-analytics] could not save the Cloudflare numbers:", e.message)
+    );
+  }
 
   try {
     const id = await sendReport(report);
